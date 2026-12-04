@@ -286,6 +286,8 @@ details.kb dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .dc-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.dc-h b{font-size:14.5px}.dc-h .m{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
 .dc-st{font-size:13px;font-weight:700}.dc-it.soon .dc-st{color:var(--pm)}.dc-it.over .dc-st,.dc-it.late .dc-st{color:var(--long)}.dc-it.ok .dc-st{color:var(--ok)}
 .dc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.dc-hl{display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:600;color:var(--muted)}.dc-hl input[type=time]{padding:5px 6px;border:1px solid var(--line);border-radius:8px;font:inherit;font-weight:700;color:var(--ink);background:var(--card)}
+.dc-hl.on{color:var(--ok)}
 .dc-row input[type=text]{flex:1 1 160px;min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;font-size:13px}
 .dc-it textarea{width:100%;min-height:34px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;font-size:13px}
 .dcbox button.link{border:0;background:none;color:var(--muted);text-decoration:underline;padding:0;font-size:12px;cursor:pointer}
@@ -1761,6 +1763,12 @@ L.parseDC = function (txt, rows) {
   for (const l of String(txt || '').split(/\r?\n/)) { const m = l.replace(/\t/g, ' ').match(re); if (m) mk({ tipo: m[1], cdPac: m[2], atend: m[3], nome: m[4], ent: m[5], lim: m[6], proc: m[8], min: m[9], max: m[10], unid: m[11] }); }
   return out;
 };
+const dcHM = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/* hora da alta no sistema (HH:MM) -> data/hora completa: o horário mais recente até agora, nunca antes da entrada */
+const dcAltaISO = (hm, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); if (!m) return '';
+  const t = new Date(); t.setHours(+m[1], +m[2], 0, 0); if (+t > Date.now() + 5 * 6e4) t.setDate(t.getDate() - 1);
+  const ent = d && d.ent ? +new Date(d.ent) : 0; if (ent && +t < ent) { const u = new Date(t); u.setDate(u.getDate() + 1); if (+u <= Date.now() + 5 * 6e4) return u.toISOString(); }
+  return t.toISOString(); };
 const dcWhen = iso => { const d = new Date(iso), t = new Date(); const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === t.toDateString() ? hm : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')} ${hm}`; };
 const dcDur = ms => { const m = Math.max(0, Math.round(ms / 6e4)), h = Math.floor(m / 60); return h ? `${h}h${String(m % 60).padStart(2, '0')}` : `${m} min`; };
 const dcJust = d => !!((d.mot || []).length || String(d.obs || '').trim());
@@ -1807,7 +1815,9 @@ function renderDC() {
       return `<div class="dc-it ${st.k}" data-dc="${esc(x.id)}" data-key="${esc(x.key)}">
         <div class="dc-h"><b>${bed ? esc(bed) + ' – ' : ''}${esc(L.title(d.nome))}</b><span class="m">${esc(d.proc || '')}${d.tipo ? ' · ' + esc(d.tipo) : ''} · entrada ${esc(dcWhen(d.ent))}${x.ontem ? ' · da lista de ontem' : ''}</span></div>
         <div class="dc-st">${esc(st.t)}</div>
-        ${ro ? '' : `<div class="dc-row"><button class="tog" data-dca="alta" aria-pressed="${!!d.altaEm}">${d.altaEm ? 'Alta registrada' : 'Alta dada agora'}</button><input type="text" data-dcf="cir" placeholder="Cirurgião responsável" value="${esc(d.cir || '')}"><button class="link" data-dca="rm" title="Tirar da lista">remover</button></div>`}
+        ${ro ? '' : `<div class="dc-row">${d.altaEm
+          ? `<label class="dc-hl on">✅ Alta no sistema às <input type="time" data-dcf="altaH" value="${esc(dcHM(d.altaEm))}" aria-label="Hora da alta no sistema"></label><button class="link" data-dca="alta" title="Apagar a alta registrada">desfazer</button>`
+          : `<button class="tog" data-dca="alta" aria-pressed="false">Alta agora</button><label class="dc-hl">ou já estava de alta no sistema às <input type="time" data-dcf="altaH" aria-label="Hora da alta no sistema"></label>`}<input type="text" data-dcf="cir" placeholder="Cirurgião responsável" value="${esc(d.cir || '')}"><button class="link" data-dca="rm" title="Tirar da lista">remover</button></div>`}
         ${st.k === 'over' || st.k === 'late' || st.k === 'soon' || dcJust(d) || d.amanha ? `<div class="mots" role="group" aria-label="Por que não saiu no prazo">${DCMOT.map(m => `<button data-dca="mot" data-v="${esc(m)}" aria-pressed="${(d.mot || []).includes(m)}" ${ro ? 'disabled' : ''}>${esc(m)}</button>`).join('')}</div>
         <textarea data-dcf="obs" rows="1" placeholder="Detalhe (ex.: cirurgião prescreveu alta para amanhã às 8h; dor controlada só à noite)" ${ro ? 'disabled' : ''}>${esc(d.obs || '')}</textarea>` : ''}
         ${d.por ? `<span class="hint" style="margin:0">atualizado por ${esc(d.por)} às ${esc(dcWhen(d.at))}</span>` : ''}
@@ -1934,6 +1944,7 @@ $('dcBox').addEventListener('change', async e => {
       S.dcRev = { text: rows.slice(0, 40).map(r => (r || []).map(dcCell).join(' | ')).join('\n'), list: L.dcAny('', rows) }; renderDC(); } catch (err) { setStatus('dcStatus', 'Não consegui ler ' + f.name, true); }
     e.target.value = ''; return; }
   const it = e.target.closest('[data-dc]'); if (!it || !e.target.dataset.dcf) return;
+  if (e.target.dataset.dcf === 'altaH') { const map = it.dataset.key === S.day ? S.dc : S.dcY, d = (map.get(it.dataset.dc) || {}).dc || {}, v = dcAltaISO(e.target.value, d); if (v) dcWrite(it.dataset.key, it.dataset.dc, { altaEm: v }); return; }
   dcWrite(it.dataset.key, it.dataset.dc, { [e.target.dataset.dcf]: e.target.value.trim() });
 });
 $('dcBox').addEventListener('focusout', () => { if (S.dcDirty) setTimeout(renderDC, 50); });
