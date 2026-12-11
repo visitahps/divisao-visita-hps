@@ -780,12 +780,9 @@ L.h = s => { let x = 2166136261 >>> 0; for (const c of 'hps|' + s) { x ^= c.char
 L.FX = [['c92q21', '1w9om6l'], ['1oztdlx', '1w9om6l']];
 L.PREF = [['1vekfli', '4'], ['1w9om6l', '4']];
 L.FXNOT = [['c92q21', ['1ksn3zk', '1vekfli']]];
-// só pode ficar com um destes médicos (quando algum deles está no plantão); confere pelo primeiro nome do paciente
-L.FXONLY = [['1qffdi', ['1w9om6l', '1vekfli']], ['1424791', ['1w9om6l', '1vekfli']], ['1iq6d6f', ['1w9om6l', '1vekfli']]];
-// nunca com estes médicos; confere pelo primeiro nome + primeiro sobrenome (sem de/da/dos) ou só pelo primeiro nome
+L.FXONLY = [['1qffdi', ['1w9om6l', '1vekfli']], ['1424791', ['1w9om6l', '1vekfli']], ['1iq6d6f', ['1w9om6l', '1vekfli']], ['1pqny7g', ['4ns269', '9jjsll']]];
 L.FXNOT1 = [['1sh84rp', ['1ksn3zk']], ['sfrpw0', ['1ksn3zk']]];
 L.LV = ['1ksn3zk'];
-// quando está na equipe VS, fica com pacientes VS (prioridade sobre continuidade); RP só se faltar paciente VS
 L.VSONLY = ['1ksn3zk'];
 L.docHs = name => L.norm(name).split(' ').filter(w => w && !/^(DR|DRA|DOUTOR|DOUTORA)$/.test(w)).map(w => L.h(w));
 
@@ -1083,7 +1080,7 @@ L.divide = function (patients, docs, history, fixed) {
   const base = Math.floor(N / D); let extra = N % D;
   for (const d of st) d.target = base;
   const nCand = i => cand.filter(c => c.best.di === i).length;
-  const semExtra = d => H.id === 'hps' && L.docHs(d.name).some(h => L.LV.includes(h)) ? 1 : 0; // quando a conta não fecha, o paciente a mais fica com os outros
+  const semExtra = d => H.id === 'hps' && L.docHs(d.name).some(h => L.LV.includes(h)) ? 1 : 0;
   [...st].sort((a, b) => semExtra(a) - semExtra(b) || (a.team === 'VS' ? 0 : 1) - (b.team === 'VS' ? 0 : 1) || nCand(b.i) - nCand(a.i)).forEach(d => { if (extra > 0) { d.target++; extra--; } });
   for (const d of st) if (d.n > d.target) d.target = d.n; // só vínculo fixo pode passar
   // continuidade dentro da cota: quem tem mais evidência (censo + divisões) fica primeiro
@@ -1170,7 +1167,8 @@ L.divide = function (patients, docs, history, fixed) {
   };
   const lvOf = d => H.id === 'hps' && L.docHs(d.name).some(h => L.LV.includes(h));
   const vsoOf = d => H.id === 'hps' && d.team === 'VS' && L.docHs(d.name).some(h => L.VSONLY.includes(h));
-  const cx = p => (p.idade >= 80 ? 3 : p.idade >= 70 ? 2 : p.idade >= 60 ? 1 : 0) + (p.dias >= 10 ? 3 : p.dias >= 5 ? 2 : p.dias >= 3 ? 1 : 0) + (p.uti ? 3 : 0);
+  const cx = p => (p.idade >= 80 ? 3 : p.idade >= 70 ? 2 : p.idade >= 60 ? 1 : 0) + (p.dias >= 10 ? 3 : p.dias >= 5 ? 2 : p.dias >= 3 ? 1 : p.dias != null && p.dias <= 1 ? -2 : 0) + (p.uti ? 3 : 0)
+    + (p.cc ? 3 : 0) + (p.prevAlta === 'hoje' ? -2 : p.prevAlta === 'amanha' ? -1 : p.prevAlta === 'sem' ? 2 : 0) + (p.group === 'CM' ? 2 : 0);
   const cmCost = c => 400 * c.reduce((a, x) => a + (x - meanCM) * (x - meanCM), 0);
   for (let pass = 0; pass < 60; pass++) {
     let best = null;
@@ -1372,6 +1370,10 @@ function prefetchSheetHist() {
     try {
       const ds = ((await call({ op: 'days' })).days || []).map(d => d.id).filter(k => k < today && ageOf(today, k.slice(6) + '/' + k.slice(4, 6) + '/' + k.slice(0, 4)) <= 7).sort().reverse().slice(0, 7);
       const got = await Promise.all(ds.map(k => call({ op: 'day', day: k, since: 0 }).then(j => [k, j.pats || {}]).catch(() => [k, {}])));
+      const ult = got.find(([, pats]) => Object.keys(pats).length);
+      if (ult) { const INV = ['sne', 'gtt', 'npt', 'tqt', 'avpc'];
+        sh.info = { date: ult[0], rows: Object.entries(ult[1]).filter(([, d]) => d && d.c && d.presente !== false && !d.desfecho).map(([id, d]) => { const ab = (d.mem && d.mem.ab) || {}, vals = Object.values(ab).flat();
+          return { atend: /^\d+$/.test(id) ? id : '', nn: L.norm(d.c.name || ''), prev: d.prev || '', cc: vals.some(v => INV.includes(v)) || (d.mem && d.mem.abTot >= 8) || false }; }) }; }
       sh.days = got.map(([k, pats]) => ({ date: k.slice(6) + '/' + k.slice(4, 6) + '/' + k.slice(0, 4), fonte: 'planilha',
         rows: Object.entries(pats).filter(([, d]) => d && d.c && d.c.visitador && d.presente !== false).map(([id, d]) => ({ doc: d.c.visitador, bed: d.c.bed || '', name: d.c.name || '', atend: /^\d+$/.test(id) ? id : '' })) })).filter(d => d.rows.length);
     } catch (e) {}
@@ -1636,6 +1638,11 @@ $('go').onclick = async () => {
     $('go').disabled = false; setStatus('goStatus', '');
   }
   S.activeDocs = docs;
+  const inf = S.sheetHist && S.sheetHist.key === H.id + dkey(S.censusDate) ? S.sheetHist.info : null;
+  for (const p of S.patients) { p.prevAlta = ''; p.cc = false;
+    if (!inf) continue; const nn = L.norm(p.name);
+    const r = inf.rows.find(r => (r.atend && p.atend && r.atend === p.atend) || (nn.length >= 6 && r.nn && (r.nn.startsWith(nn) || nn.startsWith(r.nn))));
+    if (!r) continue; p.cc = !!r.cc; p.prevAlta = ['tarde', '24h', 'efetivada'].includes(r.prev) ? 'hoje' : r.prev === '48h' ? 'amanha' : r.prev === 'sem' ? 'sem' : ''; }
   const r = L.divide(S.patients, docs, histForDivide(true), []);
   S.histUsed = r.histUsed || [];
   S.assign = new Map(); for (const [p, i] of r.assign) S.assign.set(p.id, i);
