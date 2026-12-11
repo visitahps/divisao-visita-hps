@@ -872,6 +872,7 @@ dSAmiECD0Adivpo5aHfvbi1o8Wx9mfpHQ6QYIEM8b/A0LLcrV1IkCNAAAAAElFTkSuQmCC"><span cl
       <div class="row">
         <button class="btn primary" id="waTarde">Copiar pendências da tarde</button>
         <button class="btn" id="waFim">Copiar fechamento do dia</button>
+        <button class="btn" id="waAb">Copiar crônicos complexos (ABEMID)</button>
         <button class="btn primary" id="repCorp">Report corporativo<span class="vsonly"> (Notre)</span></button>
         <button class="btn vsonly" id="repGest">Report gestão de leitos (Notre + VS)</button>
         <button class="btn" id="pdfBtn">Baixar PDF</button>
@@ -2298,6 +2299,25 @@ function headTxt(title) {
   const s = stats(); const dd = S.days.find(d => d.id === S.day)?.date || D.short(S.day);
   return [`*${title} — ${dd}*`, nv(`Internados: ${s.total} (RP ${s.rp} · VS ${s.vs}) · RP acima de 3 dias: ${s.long}`)];
 }
+/* relação dos crônicos complexos (ABEMID ≥ corte) e dos invasivos com ABEMID a preencher, para mandar no grupo */
+function waAbemid() {
+  const dd = S.days.find(d => d.id === S.day)?.date || D.short(S.day);
+  const ativo = p => present(p) && !isAlta(p) && !p.desfecho;
+  const devs = p => { const ab = p.mem?.ab || {}; return ABQ.filter(q => abqOn(ab, q)).map(q => q[1]); };
+  const lin = (p, extra) => { const d = devs(p), pl = (p.mem?.plano || []); return `• ${p.c.bed} - ${L.norm(p.c.name)}: ${extra}${d.length ? ' · ' + d.join(', ') : ''}${pl.length ? ' · ' + pl.join(', ') : ''}`; };
+  const cc = sorted(p => ativo(p) && isCC(p) && !p.mem.abRapido);
+  const out = [`*BATE CENSO ${H.curto.toUpperCase()} · CRÔNICOS COMPLEXOS (ABEMID) — ${dd}*`];
+  const CL = [['alta', '🔴 Complexidade alta'], ['media', '🟠 Complexidade média'], ['baixa', '🟡 Complexidade baixa']];
+  for (const [k, t] of CL) {
+    const g = cc.filter(p => abOf(p).cls === k).sort((a, b) => abOf(b).tot - abOf(a).tot || bedSort(a, b));
+    if (g.length) out.push('', `*${t} (${g.length})*`, ...g.map(p => lin(p, `${abOf(p).tot} pts`)));
+  }
+  if (!cc.length) out.push('', '• nenhum paciente com ABEMID de ' + AB_CORTE + ' pontos ou mais');
+  const pend = sorted(p => ativo(p) && abPend(p) && invasivo(p));
+  if (pend.length) out.push('', `*⚠ Invasivos com ABEMID a preencher (${pend.length})*`, ...pend.map(p => { const r = abOf(p); return lin(p, r ? `parcial ${r.tot} pts` : 'sem pontuação'); }));
+  out.push('', `Total: ${cc.length} crônico(s) complexo(s)${pend.length ? ` e ${pend.length} a preencher` : ''}.`);
+  return out.join('\n');
+}
 function waTarde() {
   // só o que a tarde precisa: pendências abertas e possíveis altas
   const dd = S.days.find(d => d.id === S.day)?.date || D.short(S.day);
@@ -2359,6 +2379,7 @@ async function copyFresh(fn) {
 }
 $('waTarde').addEventListener('click', () => copyFresh(waTarde));
 $('waFim').addEventListener('click', () => copyFresh(waFim));
+$('waAb').addEventListener('click', () => copyFresh(waAbemid));
 
 /* reports: corporativo (só Notre/Hapvida) e gestão de leitos (Notre + VS) */
 function report(onlyRp) {
