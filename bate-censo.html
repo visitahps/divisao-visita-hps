@@ -286,6 +286,8 @@ details.kb dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .dc-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.dc-h b{font-size:14.5px}.dc-h .m{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
 .dc-st{font-size:13px;font-weight:700}.dc-it.soon .dc-st{color:var(--pm)}.dc-it.over .dc-st,.dc-it.late .dc-st{color:var(--long)}.dc-it.ok .dc-st{color:var(--ok)}
 .dc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.guardas{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.gd-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}.gd-row input{padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--bg,#fff);color:var(--ink)}
 .dc-hl{display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:600;color:var(--muted)}.dc-hl input[type=time]{padding:5px 6px;border:1px solid var(--line);border-radius:8px;font:inherit;font-weight:700;color:var(--ink);background:var(--card)}
 .dc-hl.on{color:var(--ok)}
 .dc-row input[type=text]{flex:1 1 160px;min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;font-size:13px}
@@ -871,12 +873,19 @@ dSAmiECD0Adivpo5aHfvbi1o8Wx9mfpHQ6QYIEM8b/A0LLcrV1IkCNAAAAAElFTkSuQmCC"><span cl
       <h2>Enviar e guardar</h2>
       <div class="row">
         <button class="btn primary" id="waTarde">Copiar pendências da tarde</button>
+        <button class="btn primary" id="waGuardaBtn" aria-expanded="false">Dividir a tarde entre os guardas</button>
         <button class="btn primary" id="waAb">Copiar pacientes ABEMID</button>
         <button class="btn" id="waFim">Copiar fechamento do dia</button>
         <button class="btn primary" id="repCorp">Report corporativo<span class="vsonly"> (Notre)</span></button>
         <button class="btn vsonly" id="repGest">Report gestão de leitos (Notre + VS)</button>
         <button class="btn" id="pdfBtn">Baixar PDF</button>
         <button class="btn" id="xlBtn">Baixar Excel</button>
+      </div>
+      <div class="guardas" id="guardaBox" hidden>
+        <p class="hint" style="margin:8px 0 6px">Digite os guardas da tarde. Pendências e possíveis altas à tarde são divididas entre eles: quem fez a visita de manhã e está de guarda fica com os próprios pacientes; o restante é dividido por igual, mantendo o mesmo posto junto.</p>
+        <div class="gd-row"><input id="gd1" list="gdList" placeholder="Guarda 1" autocomplete="off"><input id="gd2" list="gdList" placeholder="Guarda 2" autocomplete="off"><input id="gd3" list="gdList" placeholder="Guarda 3 (opcional)" autocomplete="off"></div>
+        <datalist id="gdList"></datalist>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="waGuarda">Copiar a tarde dividida</button></div>
       </div>
       <p class="status" id="outStatus"></p>
       <details><summary class="hint" style="cursor:pointer">Ver o texto</summary><textarea id="waTxt" rows="12" readonly></textarea></details>
@@ -2318,6 +2327,56 @@ function waAbemid() {
   out.push('', `Total: ${cc.length} crônico(s) complexo(s)${pend.length ? ` e ${pend.length} a preencher` : ''}.`);
   return out.join('\n');
 }
+/* ======================= tarde dividida entre os guardas ======================= */
+const GD_KEY = () => nsKey('hps-guardas');
+const nomeTok = n => L.norm(n).split(' ').filter(w => w && !['DE', 'DA', 'DO', 'DOS', 'DAS', 'E', 'DR', 'DRA'].includes(w));
+const mesmoMedico = (a, b) => { const x = nomeTok(a), y = nomeTok(b); if (!x.length || !y.length || x[0] !== y[0]) return false; return x.length < 2 || y.length < 2 || x[1] === y[1] || y.includes(x[1]) || x.includes(y[1]); };
+function gdNomes() { return ['gd1', 'gd2', 'gd3'].map(k => $(k).value.trim()).filter(Boolean); }
+function waGuardas() {
+  const gs = gdNomes(); if (!gs.length) return '';
+  const dd = S.days.find(d => d.id === S.day)?.date || D.short(S.day);
+  const ativo = p => present(p) && !isAlta(p) && !p.desfecho;
+  const cl = t => String(t || '').trim().replace(/\s*\n\s*/g, '; ');
+  const due = new Set([...S.pats].filter(([id]) => dueYest(id)).map(([, p]) => p));
+  const itens = sorted(p => ativo(p) && ((hasPend(p) && !p.resolvido) || p.prev === 'tarde' || !!cl(p.altaT) || due.has(p)));
+  const box = gs.map(n => ({ n, ps: [] }));
+  const resto = [];
+  for (const p of itens) { const g = box.find(b => p.c.visitador && mesmoMedico(b.n, p.c.visitador)); if (g) g.ps.push(p); else resto.push(p); }
+  // o restante: por posto, para quem tem menos; posto que o guarda já tem pesa a favor
+  for (const p of resto) {
+    const sc = b => b.ps.length - (b.ps.some(q => q.c.unit === p.c.unit) ? 0.6 : 0) - (b.ps.some(q => fl2(q) === fl2(p)) ? 0.2 : 0);
+    box.slice().sort((a, b) => sc(a) - sc(b) || gs.indexOf(a.n) - gs.indexOf(b.n))[0].ps.push(p);
+  }
+  const ehAlta = p => p.prev === 'tarde' || !!cl(p.altaT) || due.has(p);
+  const lin = p => { const t = [];
+    if (hasPend(p) && !p.resolvido) t.push(cl(p.pend));
+    if (ehAlta(p)) t.push(`🏠 alta à tarde${cl(p.altaT) ? ' (' + cl(p.altaT) + ')' : p.prev === 'tarde' ? '' : ' (previsto ontem para hoje)'}`);
+    return `☐ ${p.c.bed} - ${L.norm(p.c.name)}: ${t.join(' · ')}`; };
+  const out = [`*BATE CENSO ${H.curto.toUpperCase()} · TARDE — ${dd}*`, `Pendências e altas à tarde divididas entre os guardas`];
+  for (const b of box) {
+    b.ps.sort(bedSort);
+    const npd = b.ps.filter(p => hasPend(p) && !p.resolvido).length, nal = b.ps.filter(ehAlta).length;
+    out.push('', `*👤 ${L.norm(b.n)} (${b.ps.length} paciente${b.ps.length === 1 ? '' : 's'} · ${npd} pendência${npd === 1 ? '' : 's'} · ${nal} alta${nal === 1 ? '' : 's'} à tarde)*`, ...(b.ps.length ? b.ps.map(lin) : ['• nada para a tarde']));
+  }
+  if (!itens.length) out.push('', '• nenhuma pendência nem alta à tarde marcada no bate censo');
+  return out.join('\n');
+}
+const fl2 = p => String(p.c.bed || '').charAt(0);
+function gdAbrir() {
+  const box = $('guardaBox'), open = box.hidden; box.hidden = !open; $('waGuardaBtn').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  let sv = null; try { sv = JSON.parse(localStorage.getItem(GD_KEY()) || 'null'); } catch (e) {}
+  if (sv && sv.d === S.day) ['gd1', 'gd2', 'gd3'].forEach((k, i) => { if (!$(k).value) $(k).value = sv.n[i] || ''; });
+  const docs = [...new Set([...S.pats.values()].map(p => p.c?.visitador).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt'));
+  $('gdList').innerHTML = docs.map(n => `<option value="${esc(n)}"></option>`).join('');
+  $('gd1').focus();
+}
+$('waGuardaBtn').addEventListener('click', gdAbrir);
+$('waGuarda').addEventListener('click', () => {
+  const gs = gdNomes(); if (!gs.length) { setStatus('outStatus', 'Digite pelo menos um guarda da tarde.', true); $('gd1').focus(); return; }
+  try { localStorage.setItem(GD_KEY(), JSON.stringify({ d: S.day, n: ['gd1', 'gd2', 'gd3'].map(k => $(k).value.trim()) })); } catch (e) {}
+  copyFresh(waGuardas);
+});
 function waTarde() {
   // só o que a tarde precisa: pendências abertas e possíveis altas
   const dd = S.days.find(d => d.id === S.day)?.date || D.short(S.day);
@@ -2337,15 +2396,17 @@ function naoAtTxt(out) {
 }
 function waFim() {
   const s = stats(); const out = headTxt(`BATE CENSO ${H.curto.toUpperCase()} · FECHAMENTO DO DIA`);
-  const prevHoje = sorted(p => p.prev === 'tarde' || (isAlta(p) && p.prevAntes === 'tarde'));
+  const clT = t => String(t || '').trim().replace(/\s*\n\s*/g, '; ');
+  const prevHoje = sorted(p => (p.prev === 'tarde' || !!clT(p.altaT) || (isAlta(p) && p.prevAntes === 'tarde')) && !(p.desfecho && !isAlta(p)));
   const dueAll = [...S.pats].filter(([id, p]) => p.c && !p.excluido && dueYest(id)).map(([, p]) => p).sort(bedSort);
-  out.push(nv(`Altas do dia: ${s.altas} (RP ${s.altasRp} · VS ${s.altas - s.altasRp})`), `Previstas para hoje à tarde: ${prevHoje.length} · saíram ${prevHoje.filter(isAlta).length}`);
+  out.push(nv(`Altas do dia: ${s.altas} (RP ${s.altasRp} · VS ${s.altas - s.altasRp})`), `Altas à tarde: ${prevHoje.length} · saíram ${prevHoje.filter(isAlta).length}`);
   if (dueAll.length) out.push(`Previstas ontem (${D.short(S.yestKey)}) para hoje: ${dueAll.length} · saíram ${dueAll.filter(p => isAlta(p) || !present(p)).length}`);
   const sec = (t, ps) => { if (ps.length) out.push('', `*${t} (${ps.length})*`, ...ps.map(line)); };
-  sec('Altas do dia', sorted(isAlta));
+  const efet = sorted(isAlta);
+  out.push('', `*✅ Altas efetivadas hoje (${efet.length})*`, ...(efet.length ? efet.map(p => `• ${p.c.bed} - ${L.norm(p.c.name)} (${H.vs ? p.c.team + ', ' : ''}${p.c.dias ?? '?'}d)${p.desfechoEm ? ' · ' + D.hm(p.desfechoEm) : ''}`) : ['• nenhuma']));
+  out.push('', `*🏠 Altas à tarde (${prevHoje.length} · saíram ${prevHoje.filter(isAlta).length})*`, ...(prevHoje.length ? prevHoje.map(p => `${isAlta(p) ? '✅' : '☐'} ${p.c.bed} - ${L.norm(p.c.name)}${clT(p.altaT) ? ': ' + clT(p.altaT) : ''}${isAlta(p) ? ' · saiu' : ' · não saiu'}`) : ['• nenhuma']));
   const naoSairam = dueAll.filter(p => present(p) && !isAlta(p) && !p.desfecho);
   const naoSet = new Set(naoSairam);
-  sec('Previstas para hoje que não saíram', sorted(p => p.prev === 'tarde' && !p.desfecho && !naoSet.has(p)));
   if (naoSairam.length) out.push('', `*Previstas em ${D.short(S.yestKey)} para hoje que não saíram (${naoSairam.length} · justificadas ${naoSairam.filter(justTxt).length})*`, ...naoSairam.map(jline));
   sec('Previsão em 24h', sorted(p => p.prev === '24h' && !p.desfecho));
   ['obito', 'uti', 'outra'].forEach(v => sec(DESF[v], sorted(p => p.desfecho === v)));
