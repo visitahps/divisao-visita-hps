@@ -1055,20 +1055,25 @@ L.divide = function (patients, docs, history, fixed) {
   }
   const histDoc = (day, r) => { const di = docIdx(r.doc); if (di >= 0 || day !== lastDay) return di; const s = subOf.get(L.norm(r.doc)); return s == null ? -1 : s; };
   if (subTxt.length) res.notes.push({ t: 'regra', s: subTxt.join('; ') + '.' });
-  const later = [], older = [], cand = []; let divOverPresc = 0, backPrev = 0, overQ = 0;
+  const later = [], older = [], cand = []; let divOverPresc = 0, backPrev = 0, overQ = 0; const onDia = new Map();
   for (const p of patients) {
     if (res.assign.has(p)) continue;
-    // soma das evidências: divisão de ontem 3, de anteontem 1,5, de 3 dias 1...; quem prescreveu ontem (censo) 2,5.
-    // Assim, um dia em que a divisão saiu diferente não apaga o que o censo e os dias anteriores mostram.
+    // quem acompanha o paciente: entre os médicos de hoje, quem ficou com ele nos dias em que estava de plantão.
+    // Dia de folga não conta contra o médico: quem volta (ex.: segunda, depois de folgar domingo) recupera os pacientes dele.
     const sc = new Map();
-    const add = (di, w, age, date) => { if (!allowed(p, di)) return; const o = sc.get(di) || { di, w: 0, age: 99, date: '', div: false }; o.w += w; o.age = Math.min(o.age, age); if (date && (!o.div || age < o.dAge)) { o.div = true; o.date = date; o.dAge = age; } sc.set(di, o); };
     let yDi = -1;
-    (history || []).forEach((day, k) => { const r = hrow(day, p); if (!r) return; const a = day.age ?? (k + 1), di = histDoc(day, r); if (day === lastDay) yDi = di; add(di, 3 / Math.max(1, a), a, day.date); });
+    (history || []).forEach((day, k) => {
+      const r = hrow(day, p); if (!r) return;
+      const a = day.age ?? (k + 1), di = histDoc(day, r); if (day === lastDay) yDi = di;
+      if (!onDia.has(day)) onDia.set(day, new Set(day.rows.map(x => histDoc(day, x)).filter(x => x >= 0)));
+      for (const d of onDia.get(day)) { if (!allowed(p, d)) continue; const o = sc.get(d) || { di: d, on: 0, com: 0, age: 99, first: 0, date: '', div: false, w: 0 }; o.on++; sc.set(d, o); }
+      if (allowed(p, di)) { const o = sc.get(di) || { di, on: 1, com: 0, age: 99, first: 0, date: '', div: false, w: 0 }; o.com++; if (a < o.age) { o.age = a; o.date = day.date; o.div = true; o.dAge = a; } o.first = Math.max(o.first, a); sc.set(di, o); }
+    });
+    for (const o of sc.values()) o.w = o.com ? o.com / Math.max(1, o.on) * 10 + o.com : 0;
     const s = st.findIndex(d => L.docMatches(d.name, p.prescriber));
-    add(s, 2.5, 1.5, '');
-    if (!sc.size) continue;
-    const best = [...sc.values()].sort((a, b) => b.w - a.w || a.age - b.age)[0];
-    if (best.age >= 2) { older.push({ p, ...best }); continue; }
+    const donos = [...sc.values()].filter(o => o.com > 0);
+    if (!donos.length) { if (s < 0 || !allowed(p, s)) continue; sc.clear(); sc.set(s, { di: s, w: 2.5, age: 1.5, date: '', div: false, com: 0 }); }
+    const best = donos.length ? donos.sort((a, b) => b.w - a.w || a.age - b.age || b.first - a.first)[0] : sc.get(s);
     if (s >= 0 && s !== best.di) divOverPresc++;
     if (yDi >= 0 && yDi !== best.di) backPrev++;
     cand.push({ p, best });
@@ -1154,6 +1159,8 @@ L.divide = function (patients, docs, history, fixed) {
   const mine = i => patients.filter(p => res.assign.get(p) === i);
   const cmN = st.map(d => mine(d.i).filter(p => p.group === 'CM').length);
   const meanCM = patients.filter(p => p.group === 'CM').length / D;
+  const vsDocs = st.filter(d => d.team === 'VS'), nVS = patients.filter(p => p.team === 'VS').length;
+  const vsPoucos = mixed && vsDocs.length >= 2 && nVS < vsDocs.reduce((a, d) => a + d.target, 0), vsJusto = vsDocs.length ? nVS / vsDocs.length : 0;
   const docCost = (i, ps) => {
     if (!ps.length) return 0;
     const cnt = {}; for (const p of ps) cnt[p.unit] = (cnt[p.unit] || 0) + 1;
@@ -1162,8 +1169,11 @@ L.divide = function (patients, docs, history, fixed) {
     const brk = ps.filter(p => p.home != null && p.home !== i).length;
     const offPref = pr ? ps.filter(p => fl(p) !== pr && p.fixedDi == null).length : 0;
     const lv = lvOf(st[i]) ? ps.reduce((a, p) => a + cx(p), 0) : 0;
-    const vso = vsoOf(st[i]) ? ps.filter(p => p.team === 'RP').length : 0;
-    return 1e6 * ban + 5000 * offPref + 3000 * vso + 2000 * brk + 60 * (floors.size - 1) + 20 * (Object.keys(cnt).length - 1) + (ps.length - top) + 1.5 * wrong + 150 * lv;
+    const nRP = ps.filter(p => p.team === 'RP').length;
+    const vso = vsoOf(st[i]) ? Math.max(0, nRP - (vsPoucos ? Math.max(0, ps.length - Math.ceil(vsJusto)) : 0)) : 0;
+    const vsEq = vsPoucos && st[i].team === 'VS' ? Math.max(0, Math.abs(ps.length - nRP - vsJusto) - 0.5) : 0;
+    const vsNoRP = vsPoucos && st[i].team === 'RP' ? ps.length - nRP : 0;
+    return 1e6 * ban + 5000 * offPref + 3000 * vso + 4000 * vsEq + 20000 * vsNoRP + 2000 * brk + 60 * (floors.size - 1) + 20 * (Object.keys(cnt).length - 1) + (ps.length - top) + 1.5 * wrong + 150 * lv;
   };
   const lvOf = d => H.id === 'hps' && L.docHs(d.name).some(h => L.LV.includes(h));
   const vsoOf = d => H.id === 'hps' && d.team === 'VS' && L.docHs(d.name).some(h => L.VSONLY.includes(h));
